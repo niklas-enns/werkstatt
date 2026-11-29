@@ -30,6 +30,9 @@ acceptance tests against. E.g. for HTTP:>
 
 <Error responses: status code and what the caller learns.>
 
+<Test dependencies – only if the criteria need a test library the project doesn't have yet:
+`<coordinates>` (test scope) – <reason>. The test-writer adds it. Leave out otherwise.>
+
 ## Acceptance criteria
 
 ### AC-1: <short name>

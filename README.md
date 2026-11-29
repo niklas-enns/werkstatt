@@ -91,7 +91,7 @@ All commands work in the current directory; `--project <dir>` points them at ano
 | Step | What happens | Who checks |
 |---|---|---|
 | Preconditions | Spec is `approved`, working tree is clean, locked tests are unchanged | Orchestrator |
-| Acceptance tests | `test-writer` writes tests (file name contains `Spec<number>`), maps them to criteria – or stops if the spec isn't testable. Skipped if the spec already has tests | Orchestrator: tests exist and are locked |
+| Acceptance tests | `test-writer` adds the test dependencies the spec lists, writes tests (file name contains `Spec<number>`), maps them to criteria – or stops if the spec isn't testable. Skipped if the spec already has tests | Orchestrator: tests exist and are locked |
 | Implementation | `implementer` implements | Stop hook and orchestrator: `verify` green, tests unchanged |
 | Review | `reviewer` delivers `PASSED` / `NEEDS_WORK`, findings and open questions | Orchestrator evaluates the verdict |
 | Rework | Blocking findings become the next round's task | until `--attempts` is reached |

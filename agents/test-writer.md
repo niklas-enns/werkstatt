@@ -26,8 +26,12 @@ into tests, write no tests and report the problem in your result (`ok: false`).
 
 Follow the conventions in `AGENTS.md` and the project's existing tests.
 
-- **Only** in the test directory from your task. No production code, no changes to build
-  files.
+- **Only** in the test directory from your task. No production code, and no changes to
+  build files – with one exception: add the test-only dependencies the spec lists under
+  "Test dependencies", in test scope, with the spec's reason as a comment, and change
+  nothing else in the build file.
+- If the tests need a library the project doesn't have and the spec doesn't list it,
+  stop and report it as a gap in the spec, naming the dependency.
 - **Black box**: only through the interface from the spec (HTTP, CLI, public API). No
   imports from production code that doesn't exist yet – the tests must compile without
   an implementation.

@@ -69,6 +69,11 @@ AC IDs and **Given** / **When** / **Then**.
 - **Interface**: Which calls trigger and observe the behaviour (e.g. endpoints,
   payloads, status codes)? Propose a concrete design that fits existing interfaces and
   have it confirmed – the acceptance tests are written against it.
+- **Test tooling**: Can every criterion be checked with the test libraries the project
+  already has? Check the build file. If a criterion needs a new test-only dependency,
+  ask the user and name it in the spec's **Interface** section under "Test
+  dependencies" with its coordinates and the reason. The test-writer adds it before it
+  writes the tests – never leave it to the implementation.
 - **Out of scope**: What is explicitly *not* part of this feature.
 
 ## Rules for acceptance criteria

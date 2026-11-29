@@ -32,6 +32,8 @@ whole call is denied. Avoid loops, subshells and `cd`.
   covers are still followed.
 - **Nothing unrequested**: no behaviour, endpoints or fields the spec doesn't ask for.
 - **AGENTS.md**: conventions followed (structure, dependencies, project-specific rules).
+  New dependencies in build files need a reason – from the spec's "Test dependencies"
+  or from the code that uses them.
 - **Obvious bugs**: edge cases from the spec, error handling, concurrency, data loss.
 
 No style issues that neither a linter nor a rule in `AGENTS.md` requires.
