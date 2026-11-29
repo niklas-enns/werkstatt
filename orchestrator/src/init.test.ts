@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { checkSetup, decide, type Approval } from "./init.js";
+import { checkSetup, decide, initRules, type Approval } from "./init.js";
 
 let root: string;
 let answers: Approval[];
@@ -16,7 +16,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "werkstatt-"));
   answers = [];
   asked = [];
-  canUseTool = decide(root, async (command) => {
+  canUseTool = decide(initRules(root), async (command) => {
     asked.push(command);
     return answers.shift() ?? { allow: false };
   });
@@ -66,6 +66,16 @@ test("a command approved with always is not asked again", async () => {
 
 test("other tools are denied", async () => {
   assert.equal((await ask("WebFetch", { url: "https://example.com" })).behavior, "deny");
+});
+
+test("the rules hold on their own, as the hook enforces them in auto mode", () => {
+  const rules = initRules(root);
+  writeFileSync(join(root, "AGENTS.md"), "# Existing");
+  assert.match(rules("Write", { file_path: join(root, ".git/config") }) ?? "", /not in \.git/);
+  assert.match(rules("Write", { file_path: join(root, "AGENTS.md") }) ?? "", /already exists/);
+  assert.match(rules("WebFetch", {}) ?? "", /not available/);
+  assert.equal(rules("Edit", { file_path: join(root, "AGENTS.md") }), null);
+  assert.equal(rules("Bash", { command: "rm -rf /" }), null, "shell commands are left to the permission mode");
 });
 
 const config = (overrides: Record<string, unknown> = {}) => writeFileSync(join(root, "werkstatt.json"), JSON.stringify({

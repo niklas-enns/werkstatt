@@ -1,7 +1,7 @@
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { converse, inside, targetPath, type ConversationResult } from "./conversation.js";
+import { converse, inside, targetPath, type ConversationResult, type Rules } from "./conversation.js";
 import { PACKAGE_ROOT, Project } from "./project.js";
 import type { SessionOptions } from "./session.js";
 import { askQuestions, prompt, type Question } from "./terminal.js";
@@ -23,13 +23,21 @@ export interface Approval {
 
 const TEMPLATES = join(PACKAGE_ROOT, "templates");
 
+export interface InitOptions extends SessionOptions {
+  /** Ask about every shell command that isn't read-only instead of letting auto mode decide. */
+  ask?: boolean;
+}
+
 /**
  * Sets up a project in the terminal. The agent may write inside the project but never
- * replace an existing file; every shell command that isn't read-only needs the user's approval.
- * Afterwards the orchestrator checks the setup itself and runs verify.
+ * replace an existing file. Shell commands are decided by auto mode, which asks the user
+ * when it can't decide – or, with ask, every command that isn't read-only needs the
+ * user's approval. Afterwards the orchestrator checks the setup itself and runs verify.
  */
-export async function init(root: string, description: string, options: SessionOptions): Promise<InitResult> {
-  const result = await converse(root, "initializer", initPrompt(description), decide(root, approveInTerminal), options);
+export async function init(root: string, description: string, options: InitOptions): Promise<InitResult> {
+  const rules = initRules(root);
+  const permissions = { canUseTool: decide(rules, approveInTerminal), mode: options.ask ? "default" : "auto", rules } as const;
+  const result = await converse(root, "initializer", initPrompt(description), permissions, options);
   const { project, problems } = checkSetup(root);
   return { ...result, problems, verify: await project?.verify() };
 }
@@ -49,26 +57,41 @@ Template for werkstatt.json:
 ${template("werkstatt-template.json")}`;
 }
 
-/** Answers AskUserQuestion, allows reads and writes inside the project, and asks about shell commands. */
-export function decide(root: string, approve: (command: string) => Promise<Approval>): CanUseTool {
-  const approved = new Set<string>();
+const TOOLS = ["Read", "AskUserQuestion", "Write", "Edit", "Bash"];
+
+/**
+ * What the initializer may never do, whatever the permission mode: use other tools, write
+ * outside the project or into .git/ or .werkstatt/, or replace a file it didn't create.
+ */
+export function initRules(root: string): Rules {
   const written = new Set<string>();
+  return (tool, input) => {
+    if (!TOOLS.includes(tool)) return `${tool} is not available during setup.`;
+    if (tool !== "Write" && tool !== "Edit") return null;
+    const path = targetPath(root, input);
+    if (!inside(root, path) || [".git", ".werkstatt"].some((dir) => inside(join(root, dir), path))) {
+      return "Only files inside the project may be written, not in .git/ or .werkstatt/.";
+    }
+    if (tool === "Write" && existsSync(path) && !written.has(path)) {
+      return `${path} already exists – don't replace it, add to it with Edit.`;
+    }
+    if (tool === "Write") written.add(path);
+    return null;
+  };
+}
+
+/**
+ * Answers AskUserQuestion and asks the user about shell commands. Checks the rules again,
+ * so it is safe on its own; the hook that enforces them in auto mode runs first.
+ */
+export function decide(rules: Rules, approve: (command: string) => Promise<Approval>): CanUseTool {
+  const approved = new Set<string>();
   return async (tool, input) => {
-    if (tool === "Read") return { behavior: "allow", updatedInput: input };
+    const reason = rules(tool, input);
+    if (reason) return { behavior: "deny", message: reason };
     if (tool === "AskUserQuestion") {
       const answers = await askQuestions(input.questions as Question[]);
       return { behavior: "allow", updatedInput: { ...input, answers } };
-    }
-    if (tool === "Write" || tool === "Edit") {
-      const path = targetPath(root, input);
-      if (!inside(root, path) || [".git", ".werkstatt"].some((dir) => inside(join(root, dir), path))) {
-        return { behavior: "deny", message: "Only files inside the project may be written, not in .git/ or .werkstatt/." };
-      }
-      if (tool === "Write" && existsSync(path) && !written.has(path)) {
-        return { behavior: "deny", message: `${path} already exists – don't replace it, add to it with Edit.` };
-      }
-      if (tool === "Write") written.add(path);
-      return { behavior: "allow", updatedInput: input };
     }
     if (tool === "Bash") {
       const command = String(input.command ?? "");
@@ -78,9 +101,8 @@ export function decide(root: string, approve: (command: string) => Promise<Appro
         return { behavior: "deny", message: `The user declined this command${answer.reason ? `: ${answer.reason}` : "."}` };
       }
       if (answer.always) approved.add(command);
-      return { behavior: "allow", updatedInput: input };
     }
-    return { behavior: "deny", message: `${tool} is not available during setup.` };
+    return { behavior: "allow", updatedInput: input };
   };
 }
 

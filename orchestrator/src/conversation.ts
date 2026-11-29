@@ -1,4 +1,4 @@
-import { query, type CanUseTool, type Options } from "@anthropic-ai/claude-agent-sdk";
+import { query, type CanUseTool, type HookJSONOutput, type Options, type PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { isAbsolute, relative, resolve } from "node:path";
 import { loadAgents } from "./agents.js";
 import { guard } from "./guard.js";
@@ -10,19 +10,39 @@ export interface ConversationResult {
   costUsd: number;
 }
 
+/** The reason to deny a tool call outright, or null to leave it to the permission mode. */
+export type Rules = (tool: string, input: Record<string, unknown>) => string | null;
+
+/** How a conversation decides tool calls. */
+export interface Permissions {
+  /** Asked for AskUserQuestion and for every call the permission mode leaves open. */
+  canUseTool: CanUseTool;
+  /**
+   * "default": canUseTool decides every call that isn't read-only. "auto": a classifier model
+   * decides and falls back to canUseTool when it can't (where auto mode is unavailable, the
+   * SDK behaves like "default").
+   */
+  mode?: Extract<PermissionMode, "default" | "auto">;
+  /** Hard rules, checked in a PreToolUse hook on every call – in auto mode too, which skips canUseTool. */
+  rules?: Rules;
+}
+
 /**
  * An agent session the user takes turns with in the terminal: the agent works and asks
  * (AskUserQuestion goes through canUseTool), the user replies in free text, and an empty
- * reply ends the conversation. Read-only shell commands are allowed; canUseTool decides
- * every other tool call – including Read, since a bare "Read" rule would bypass it.
+ * reply ends the conversation. Read-only shell commands are allowed; the permission mode
+ * decides every other tool call – including Read, since a bare "Read" rule would bypass it.
  */
 export async function converse(
   root: string,
   agent: string,
   firstMessage: string,
-  canUseTool: CanUseTool,
+  permissions: Permissions,
   options: SessionOptions,
 ): Promise<ConversationResult> {
+  const report = (text: string) => console.log(`  ! ${text}`);
+  const hooks = guard(root, { stop: false }, report);
+  if (permissions.rules) hooks.PreToolUse = [...(hooks.PreToolUse ?? []), { hooks: [enforce(permissions.rules, report)] }];
   const result: ConversationResult = { outcome: "no_result", costUsd: 0 };
   let sessionId: string | undefined;
   let message = firstMessage;
@@ -32,11 +52,11 @@ export async function converse(
       cwd: root,
       agent,
       agents: loadAgents(),
-      hooks: guard(root, { stop: false }, (text) => console.log(`  ! ${text}`)),
+      hooks,
       settingSources: ["project", "local"],
-      permissionMode: "default",
+      permissionMode: permissions.mode ?? "default",
       allowedTools: READ_ONLY.filter((tool) => tool !== "Read"),
-      canUseTool,
+      canUseTool: permissions.canUseTool,
       model: options.model,
       maxBudgetUsd: options.maxBudgetUsd,
       maxTurns: options.maxTurns,
@@ -61,6 +81,17 @@ export async function converse(
     message = await prompt("\nYour reply (empty to finish) > ");
   }
   return result;
+}
+
+/** A PreToolUse hook that denies what the rules deny and leaves everything else to the permission mode. */
+function enforce(rules: Rules, report: (text: string) => void) {
+  return async (input: unknown): Promise<HookJSONOutput> => {
+    const { tool_name, tool_input } = input as { tool_name?: string; tool_input?: unknown };
+    const reason = rules(tool_name ?? "", (tool_input ?? {}) as Record<string, unknown>);
+    if (!reason) return {};
+    report(`denied ${tool_name}: ${reason}`);
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
+  };
 }
 
 /** The path of a file tool call, resolved against root. */

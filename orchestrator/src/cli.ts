@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { init } from "./init.js";
+import { init, type InitOptions } from "./init.js";
 import { interview } from "./interview.js";
 import { Project } from "./project.js";
 import { run, type Decision } from "./run.js";
@@ -24,6 +24,10 @@ Options:
   --max-turns <n>       turn limit per session (default: 150)
   --model <id>          model for all sessions
 
+Options for init:
+  --ask                 ask before every shell command that isn't read-only
+                        (default: auto mode decides and asks only when unsure)
+
 Options for run:
   --attempts <n>        implementation attempts (default: 2)
   --allow-dirty         start even with uncommitted changes`;
@@ -38,6 +42,7 @@ async function main() {
       "max-turns": { type: "string", default: "150" },
       model: { type: "string" },
       "allow-dirty": { type: "boolean", default: false },
+      ask: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -54,7 +59,7 @@ async function main() {
     maxTurns: positive("max-turns", values["max-turns"], true),
     model: values.model,
   };
-  if (command === "init") return setUp(values.project, positionals.slice(1).join(" "), session);
+  if (command === "init") return setUp(values.project, positionals.slice(1).join(" "), { ...session, ask: values.ask });
   const project = Project.load(values.project);
   if (command === "spec") return spec(project, positionals.slice(1).join(" "), session);
 
@@ -86,7 +91,7 @@ async function main() {
   process.exit(record.outcome === "done" ? 0 : 1);
 }
 
-async function setUp(root: string, description: string, options: SessionOptions) {
+async function setUp(root: string, description: string, options: InitOptions) {
   requireTerminal("init");
   const result = await init(root, description, options);
   closeTerminal();

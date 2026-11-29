@@ -19,7 +19,7 @@ const TEMPLATE = join(PACKAGE_ROOT, "templates", "spec-template.md");
  */
 export async function interview(project: Project, idea: string, options: SessionOptions): Promise<InterviewResult> {
   const before = specFiles(project);
-  const result = await converse(project.root, "interviewer", interviewPrompt(project, idea), decide(project), options);
+  const result = await converse(project.root, "interviewer", interviewPrompt(project, idea), { canUseTool: decide(project) }, options);
   const after = specFiles(project);
   const specs = [...after].filter(([path, mtime]) => before.get(path) !== mtime).map(([path]) => path).sort();
   return { ...result, specs };
