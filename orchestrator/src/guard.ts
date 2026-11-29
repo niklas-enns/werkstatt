@@ -16,13 +16,17 @@ const MUTATING_SHELL = new RegExp([
 /**
  * The reason to deny a tool call, or null to let it through: agents may not change locked
  * acceptance tests, werkstatt.json or .werkstatt/ – also not through obvious shell detours.
+ * With lockSpecs (the sessions of `run`), the spec directory is protected too: a changed spec
+ * would get new tests on the next run, so only the user may change it.
  */
-export function denyReason(project: Project, tool: string, input: Record<string, unknown>): string | null {
+export function denyReason(project: Project, tool: string, input: Record<string, unknown>, lockSpecs = false): string | null {
   const { locked } = project.locks();
+  const specDir = project.config.specs.replace(/\/+$/, "");
   if (tool === "Bash") {
     const command = String(input.command ?? "");
     if (/\bwerkstatt\s+unlock\b/.test(command)) return "werkstatt: Only the user may unlock acceptance tests.";
-    const touches = [project.acceptanceDir, ".werkstatt", "werkstatt.json"].filter((x) => command.includes(x));
+    const protectedDirs = [project.acceptanceDir, ".werkstatt", "werkstatt.json", ...(lockSpecs ? [specDir] : [])];
+    const touches = protectedDirs.filter((x) => command.includes(x));
     touches.push(...locked.filter((path) => command.includes(basename(path))));
     if (touches.length && MUTATING_SHELL.test(command)) {
       return `werkstatt: This command would change protected files (${[...new Set(touches)].sort().join(", ")}). ` +
@@ -41,6 +45,10 @@ export function denyReason(project: Project, tool: string, input: Record<string,
     return `werkstatt: ${path} is a locked acceptance test. Change the implementation, not the test. ` +
       "If the test is wrong: stop and tell the user – only they can unlock it.";
   }
+  if (lockSpecs && (path === specDir || path.startsWith(`${specDir}/`))) {
+    return `werkstatt: ${path} is a spec – only the user changes specs. ` +
+      "If it is wrong or incomplete: stop and tell the user.";
+  }
   return null;
 }
 
@@ -49,7 +57,8 @@ export function denyReason(project: Project, tool: string, input: Record<string,
  * the project is looked up on each call, because werkstatt.json may only come into being
  * during the session (werkstatt init).
  *
- * The Stop hook belongs to the sessions of `werkstatt run`: it restores tampered tests and
+ * In the sessions of `werkstatt run` (mode.stop), PreToolUse protects the specs as well.
+ * The Stop hook belongs to those sessions too: it restores tampered tests and
  * locks new ones. With verifyGate, the session may also only end once verify is green – at
  * most MAX_VERIFY_BLOCKS times, since the orchestrator checks verify itself and endless
  * blocking only burns turns.
@@ -63,7 +72,7 @@ export function guard(
 
   const preToolUse = async (input: { tool_name?: string; tool_input?: unknown }): Promise<HookJSONOutput> => {
     const project = Project.find(root);
-    const reason = project && denyReason(project, input.tool_name ?? "", (input.tool_input ?? {}) as Record<string, unknown>);
+    const reason = project && denyReason(project, input.tool_name ?? "", (input.tool_input ?? {}) as Record<string, unknown>, mode.stop);
     if (!reason) return {};
     report(`denied ${input.tool_name}: ${reason.split("\n")[0].slice(0, 160)}`);
     return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };

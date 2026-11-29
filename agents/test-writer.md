@@ -57,7 +57,8 @@ Run the verify command. Expected: **it compiles, and the new tests fail.**
 - Every test must be red **for the right reason** – the behaviour is missing (e.g. 404,
   wrong status, missing field), not a bug in the test itself.
 - A test that is already green probably checks nothing. Find out whether the behaviour
-  really exists already or the test is too weak.
+  really exists already or the test is too weak. Exception: if your task says the spec
+  was revised, tests of behaviour the revision didn't change may already be green.
 - Fix compile or setup errors in the tests before you deliver your result.
 
 Chained shell commands (`&&`, `;`, `|`) are allowed only if every part is allowed on its

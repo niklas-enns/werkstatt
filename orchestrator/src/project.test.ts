@@ -148,3 +148,26 @@ test("decisions are appended under a Decisions heading, later ones are skipped",
   assert.match(text, /Max amount\?/);
   assert.doesNotMatch(text, /Currency symbol/);
 });
+
+test("the spec fingerprint ignores front matter and the Decisions section", () => {
+  const spec = () => project.spec("001");
+  write("docs/specs/001-appointments.md", "---\nid: 001\nstatus: draft\n---\n\n# 001\n\n## Rules\n\n1. A rule.\n");
+  const original = project.specFingerprint(spec());
+  write("docs/specs/001-appointments.md", "---\nid: 001\nstatus: approved\n---\n\n# 001\n\n## Rules\n\n1. A rule.\n\n## Decisions\n\n- Kept.\n");
+  assert.equal(project.specFingerprint(spec()), original);
+  write("docs/specs/001-appointments.md", "---\nid: 001\nstatus: approved\n---\n\n# 001\n\n## Decisions\n\n- Kept.\n\n## Rules\n\n1. A rule.\n");
+  assert.equal(project.specFingerprint(spec()), original, "Decisions in the middle are skipped too");
+  write("docs/specs/001-appointments.md", "---\nid: 001\nstatus: approved\n---\n\n# 001\n\n## Rules\n\n1. Another rule.\n");
+  assert.notEqual(project.specFingerprint(spec()), original);
+});
+
+test("a spec counts as changed only after its derivation was recorded and its content changed", () => {
+  const spec = () => project.spec("001");
+  assert.equal(project.specChanged(spec()), false);
+  project.recordDerivation(spec(), "abc123");
+  assert.deepEqual(project.derivation(spec()), { fingerprint: project.specFingerprint(spec()), commit: "abc123" });
+  assert.equal(project.specChanged(spec()), false);
+  write("docs/specs/001-appointments.md", read("docs/specs/001-appointments.md") + "\n## Rules\n\n1. New rule.\n");
+  assert.equal(project.specChanged(spec()), true);
+  assert.ok(existsSync(join(root, ".werkstatt/locks/specs.json")));
+});

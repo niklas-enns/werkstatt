@@ -1,8 +1,8 @@
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { converse, inside, targetPath, type ConversationResult } from "./conversation.js";
-import { PACKAGE_ROOT, type Project } from "./project.js";
+import { PACKAGE_ROOT, type Project, type Spec } from "./project.js";
 import type { SessionOptions } from "./session.js";
 import { askQuestions, type Question } from "./terminal.js";
 
@@ -25,6 +25,45 @@ export async function interview(project: Project, idea: string, options: Session
   return { ...result, specs };
 }
 
+export interface RevisionResult extends ConversationResult {
+  /** True if the spec's content changed. */
+  changed: boolean;
+}
+
+/**
+ * Revises an existing spec by interviewing the user about what doesn't fit. Only that spec may
+ * be written. A changed spec always ends up as draft, so the user approves the revision.
+ */
+export async function revise(project: Project, spec: Spec, problem: string, options: SessionOptions): Promise<RevisionResult> {
+  const path = join(project.root, spec.path);
+  const before = readFileSync(path, "utf8");
+  const result = await converse(project.root, "interviewer", revisePrompt(project, spec, problem),
+    { canUseTool: decide(project, spec.path) }, options);
+  const after = existsSync(path) ? readFileSync(path, "utf8") : before;
+  const changed = after !== before;
+  if (changed) writeFileSync(path, toDraft(after));
+  return { ...result, changed };
+}
+
+/** Sets the front matter's status to draft, keeping any comment after it. */
+export function toDraft(text: string): string {
+  return text.replace(/^(---\r?\n[\s\S]*?^status:[ \t]*)approved\b/m, "$1draft");
+}
+
+function revisePrompt(project: Project, spec: Spec, problem: string): string {
+  return `Revise spec ${spec.id}: ${spec.path}
+
+It has been implemented. What doesn't fit, according to the user:
+
+${problem}
+
+Change only this spec file – no new spec. Spec directory: ${project.config.specs}
+
+Spec template:
+
+${readFileSync(TEMPLATE, "utf8")}`;
+}
+
 function interviewPrompt(project: Project, idea: string): string {
   return `Specify this idea:
 
@@ -37,8 +76,11 @@ Spec template:
 ${readFileSync(TEMPLATE, "utf8")}`;
 }
 
-/** Answers AskUserQuestion in the terminal and allows writes only to Markdown in the spec directory. */
-export function decide(project: Project): CanUseTool {
+/**
+ * Answers AskUserQuestion in the terminal and allows writes only to Markdown in the spec directory –
+ * or, with only, to that one spec file (relative to the project root).
+ */
+export function decide(project: Project, only?: string): CanUseTool {
   const specDir = resolve(project.root, project.config.specs);
   return async (tool, input) => {
     if (tool === "Read") return { behavior: "allow", updatedInput: input };
@@ -48,6 +90,9 @@ export function decide(project: Project): CanUseTool {
     }
     if (tool === "Write" || tool === "Edit") {
       const path = targetPath(project.root, input);
+      if (only && path !== resolve(project.root, only)) {
+        return { behavior: "deny", message: `Only the spec being revised may be written: ${only}` };
+      }
       if (!inside(specDir, path) || !path.endsWith(".md")) {
         return { behavior: "deny", message: `Only Markdown files in ${project.config.specs}/ may be written.` };
       }

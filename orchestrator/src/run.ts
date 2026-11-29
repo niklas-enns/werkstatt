@@ -140,15 +140,28 @@ export async function run(project: Project, specId: string, options: RunOptions)
   const base = project.head();
   log("run", `Spec ${spec.id} – ${spec.title}`);
 
+  // A spec the user changed and approved again since its tests were derived gets new tests:
+  // the old ones check the previous version. The approval is the user's go-ahead to drop them.
+  // Also when an earlier attempt already discarded them, the test-writer needs to know about the revision.
+  let revision = "";
+  if (project.specChanged(spec)) {
+    revision = specDiff(project, spec);
+    const old = project.acceptanceTests(spec);
+    project.discard(old);
+    log("run", `Spec ${spec.id} changed since its tests were derived – deriving them again` +
+      (old.length ? ` (discarded ${old.length} file(s)).` : "."));
+  }
+
   // Phase 1: acceptance tests
   if (project.acceptanceTests(spec).length) {
     // Tests not written by the test-writer (or never locked) must be locked before anyone implements.
     const locked = project.lock();
+    if (!project.derivation(spec)) project.recordDerivation(spec, base);
     record.phases.push({
       name: "tests", verdict: "skipped", note: "Acceptance tests exist" + (locked.length ? `, now locked: ${locked.join(", ")}` : "."),
     });
   } else {
-    const session = await runSession(project, "tests", testsPrompt(project, spec), testWriter(project, TESTS_SCHEMA), options);
+    const session = await runSession(project, "tests", testsPrompt(project, spec, revision), testWriter(project, TESTS_SCHEMA), options);
     const result = session.structured as TestsResult | undefined;
     const tests = project.acceptanceTests(spec);
     const phase: Phase = { name: "tests", session, verdict: "ok", note: "" };
@@ -168,6 +181,7 @@ export async function run(project: Project, specId: string, options: RunOptions)
       phase.verdict = "failed";
       return finish("failed", `Acceptance tests were not locked – did the test-writer session end without its Stop hook?\n${unlocked.join("\n")}`);
     }
+    project.recordDerivation(spec, base);
   }
 
   // Our own copy: the lock manifest lives in the project, where an agent could delete it.
@@ -181,7 +195,7 @@ export async function run(project: Project, specId: string, options: RunOptions)
   let limit = options.maxAttempts;
   for (let attempt = 1; attempt <= limit; attempt++) {
     const of = `${attempt}/${limit}`;
-    const session = await runSession(project, `impl ${of}`, implementPrompt(project, spec, feedback), implementer(project), options);
+    const session = await runSession(project, `impl ${of}`, implementPrompt(project, spec, feedback, revision), implementer(project), options);
     const phase: Phase = { name: `implement-${attempt}`, session, verdict: "failed", note: "" };
     record.phases.push(phase);
 
@@ -262,15 +276,36 @@ export function addDecisionsToSpec(project: Project, spec: Spec, decisions: Deci
   writeFileSync(path, `${text.slice(0, end).trimEnd()}\n${lines}\n${text.slice(end)}\n`);
 }
 
-function testsPrompt(project: Project, spec: Spec): string {
+/** How the spec changed since its tests were last derived; empty if git can't tell. */
+function specDiff(project: Project, spec: Spec): string {
+  const commit = project.derivation(spec)?.commit;
+  try {
+    return (commit && project.git("diff", commit, "--", spec.path)) || "(The previous version is not available.)";
+  } catch {
+    return "(The previous version is not available.)";
+  }
+}
+
+function revisionNote(revision: string, forWhom: "tests" | "implementation"): string {
+  if (!revision) return "";
+  const consequence = forWhom === "tests"
+    ? "The code still implements the previous version, so tests of behaviour the revision didn't change may " +
+      "already pass – that's expected. Tests of changed or new behaviour must fail."
+    : "The code still implements the previous version. Adapt it to the revised spec, and remove behaviour " +
+      "the revision drops. The acceptance tests were derived again from the revised spec.";
+  return `\nThe user revised this spec after it had been implemented. ${consequence}\n\nRevision:\n\n${revision}\n`;
+}
+
+function testsPrompt(project: Project, spec: Spec, revision: string): string {
   return `Derive the acceptance tests for spec ${spec.id}: ${spec.path}
 
 Test directory: ${project.config.acceptanceTests}
 Every file name contains: Spec${spec.id}
-Verify command: ${project.config.commands.verify}`;
+Verify command: ${project.config.commands.verify}
+${revisionNote(revision, "tests")}`;
 }
 
-function implementPrompt(project: Project, spec: Spec, feedback: string): string {
+function implementPrompt(project: Project, spec: Spec, feedback: string, revision: string): string {
   const tests = project.acceptanceTests(spec).map((t) => `- ${t}`).join("\n");
   return `Implement spec ${spec.id}: ${spec.path}
 
@@ -278,7 +313,7 @@ Locked acceptance tests:
 ${tests}
 
 Verify command: ${project.config.commands.verify}
-${feedback ? `\nThe current state has not been accepted yet. Feedback:\n\n${feedback}\n` : ""}`;
+${revisionNote(revision, "implementation")}${feedback ? `\nThe current state has not been accepted yet. Feedback:\n\n${feedback}\n` : ""}`;
 }
 
 function reviewPrompt(project: Project, spec: Spec, base: string): string {

@@ -49,4 +49,5 @@ acceptance tests against. E.g. for HTTP:>
 - <what the user still has to decide; empty if nothing is open>
 
 <!-- The "## Decisions" section is appended by `werkstatt run` when the user answers
-     open questions from the review. Don't create it by hand. -->
+     open questions from the review, and by `werkstatt revise` when a spec is changed
+     after its implementation. Don't create it for a new spec. -->

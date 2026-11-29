@@ -22,6 +22,13 @@ export interface Spec {
   status: string;
 }
 
+/** The spec version acceptance tests were derived from, kept in .werkstatt/locks/specs.json. */
+export interface Derivation {
+  fingerprint: string;
+  /** The commit the run started from – it contains the spec as approved. */
+  commit: string;
+}
+
 export interface Locks {
   locked: string[];
   /** Locked tests that were changed or deleted since they were locked. */
@@ -31,7 +38,8 @@ export interface Locks {
 /**
  * A project set up for werkstatt. Locked acceptance tests are recorded in
  * .werkstatt/locks/manifest.json ({path: sha256}) with a copy of each file under
- * .werkstatt/locks/files/ – the directory belongs in the repository.
+ * .werkstatt/locks/files/ – the directory belongs in the repository. specs.json there records
+ * which version of each spec its tests were derived from.
  */
 export class Project {
   constructor(readonly root: string, readonly config: WerkstattConfig) {}
@@ -172,6 +180,46 @@ export class Project {
     if (!paths.length) return;
     this.unlock(...paths);
     for (const path of paths) rmSync(join(this.root, path), { force: true });
+  }
+
+  // --- which spec version the tests were derived from -------------------------
+
+  /**
+   * Fingerprint of what a spec's tests are derived from: the text without front matter and
+   * without the "Decisions" section, so approving or recording a decision doesn't count as a change.
+   */
+  specFingerprint(spec: Spec): string {
+    const text = readFileSync(join(this.root, spec.path), "utf8").replace(/\r\n/g, "\n")
+      .replace(/^---\n[\s\S]*?\n---(\n|$)/, "");
+    const at = text.search(/^## Decisions[ \t]*$/m);
+    const next = at < 0 ? -1 : text.slice(at + 1).search(/^## /m);
+    const body = at < 0 ? text : text.slice(0, at) + (next < 0 ? "" : text.slice(at + 1 + next));
+    return createHash("sha256").update(body.trim()).digest("hex");
+  }
+
+  /** The spec version a spec's locked tests were derived from, if werkstatt recorded it. */
+  derivation(spec: Spec): Derivation | undefined {
+    return this.derivations()[spec.id];
+  }
+
+  /** Records that the spec's tests were derived from its current content, as committed in `commit`. */
+  recordDerivation(spec: Spec, commit: string) {
+    const all = this.derivations();
+    all[spec.id] = { fingerprint: this.specFingerprint(spec), commit };
+    mkdirSync(this.locksDir, { recursive: true });
+    const sorted = Object.fromEntries(Object.entries(all).sort(([a], [b]) => a.localeCompare(b)));
+    writeFileSync(join(this.locksDir, "specs.json"), JSON.stringify(sorted, null, 2) + "\n");
+  }
+
+  /** True if the spec changed since its tests were derived (false if that was never recorded). */
+  specChanged(spec: Spec): boolean {
+    const derived = this.derivation(spec);
+    return !!derived && derived.fingerprint !== this.specFingerprint(spec);
+  }
+
+  private derivations(): Record<string, Derivation> {
+    const file = join(this.locksDir, "specs.json");
+    return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
   }
 
   /** Copies of files, independent of the lock manifest that agents could tamper with. */

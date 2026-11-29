@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { decide } from "./interview.js";
+import { decide, toDraft } from "./interview.js";
 import { Project } from "./project.js";
 import { parseAnswer } from "./terminal.js";
 
@@ -86,4 +86,16 @@ test("the interviewer may read anything", async () => {
 test("other tools are denied", async () => {
   assert.equal((await ask("WebFetch", { url: "https://example.com" })).behavior, "deny");
   assert.equal((await ask("Bash", { command: "rm -rf docs" })).behavior, "deny");
+});
+
+test("when revising, only that spec may be written", async () => {
+  canUseTool = decide(Project.load(root), "docs/specs/002-vote.md");
+  assert.equal((await ask("Edit", { file_path: join(root, "docs/specs/002-vote.md") })).behavior, "allow");
+  assert.equal((await ask("Write", { file_path: "docs/specs/003-vote-again.md" })).behavior, "deny");
+});
+
+test("a revised spec goes back to draft, keeping the comment", () => {
+  assert.equal(toDraft("---\nid: 002\nstatus: approved   # draft | approved\n---\n\nstatus: approved\n"),
+    "---\nid: 002\nstatus: draft   # draft | approved\n---\n\nstatus: approved\n");
+  assert.equal(toDraft("---\nstatus: draft\n---\n"), "---\nstatus: draft\n---\n");
 });

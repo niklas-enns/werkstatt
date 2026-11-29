@@ -50,6 +50,7 @@ flowchart TD
 2. **`werkstatt spec`** – the *interviewer* asks about rules, edge cases and the interface until every acceptance criterion is testable. It can only write specs, never approve them.
 3. **You approve** – only you set a spec to `status: approved`.
 4. **`werkstatt run`** – the *test-writer* turns each criterion into a test, which is then locked. The *implementer* works until `verify` is green, without being able to touch the locked tests. The *reviewer* checks the result against the spec; its findings go into another round. Questions the spec leaves open are asked in the terminal at the end, and your answers are recorded in the spec.
+5. **`werkstatt revise`** – if trying it out shows that something doesn't fit, the *interviewer* changes the spec with you and records why. After you approve it again, `werkstatt run` notices the change, derives the tests anew and adapts the implementation.
 
 ### Why a CLI and not Claude Code?
 
@@ -80,7 +81,7 @@ werkstatt run 001
 
 ## Commands
 
-All commands work in the current directory; `--project <dir>` points them at another one. `init`, `spec` and `run` also take `--budget <usd>`, `--max-turns <n>` (default 150) and `--model <id>`.
+All commands work in the current directory; `--project <dir>` points them at another one. `init`, `spec`, `run` and `revise` also take `--budget <usd>`, `--max-turns <n>` (default 150) and `--model <id>`.
 
 **`werkstatt init [description]`** – In an empty directory it first generates a skeleton with the stack's official generator. It never writes outside the project or into `.git/`, and never replaces an existing file. Shell commands are decided by Claude Code's auto mode, which asks you only when it's unsure (`y`, `a` for always, `n` or a reason); with `--ask`, every command that changes something needs your approval. Afterwards werkstatt checks the setup, runs `verify` and offers to commit.
 
@@ -91,13 +92,15 @@ All commands work in the current directory; `--project <dir>` points them at ano
 | Step | What happens | Who checks |
 |---|---|---|
 | Preconditions | Spec is `approved`, working tree is clean, locked tests are unchanged | Orchestrator |
-| Acceptance tests | `test-writer` adds the test dependencies the spec lists, writes tests (file name contains `Spec<number>`), maps them to criteria – or stops if the spec isn't testable. Skipped if the spec already has tests | Orchestrator: tests exist and are locked |
+| Acceptance tests | `test-writer` adds the test dependencies the spec lists, writes tests (file name contains `Spec<number>`), maps them to criteria – or stops if the spec isn't testable. Skipped if the spec already has tests – unless the spec changed since they were derived: then they are discarded and derived again | Orchestrator: tests exist and are locked |
 | Implementation | `implementer` implements | Stop hook and orchestrator: `verify` green, tests unchanged |
 | Review | `reviewer` delivers `PASSED` / `NEEDS_WORK`, findings and open questions | Orchestrator evaluates the verdict |
 | Rework | Blocking findings become the next round's task | until `--attempts` is reached |
 | Open questions | **keep**, **decide differently** or **later** – recorded under "Decisions" in the spec | you |
 
 `run` never commits and doesn't ask anything during its sessions: file tools, `verify` and read-only shell and git commands are allowed, everything else is denied. Each run is logged to `.werkstatt/state/runs/` (phases, cost, turns, outcome, and each review as Markdown).
+
+**`werkstatt revise <spec-id> <what doesn't fit>`** – For a spec that's already implemented. Commit first; then the interviewer asks about the change and edits that spec in place – no new spec – keeps the IDs of unchanged criteria and adds an entry under "Decisions". The spec goes back to `draft`. Once you approve and commit it, `werkstatt run` sees that the spec changed since its tests were derived (`.werkstatt/locks/specs.json`), derives them again and has the implementer adapt the existing code, with the spec's diff as context.
 
 **`werkstatt status`** / **`werkstatt unlock <pattern>`** – see below.
 
@@ -109,7 +112,7 @@ The format is werkstatt's own, not a formal standard. The criteria borrow Given 
 
 ## Locked acceptance tests
 
-In every session, a `PreToolUse` hook denies writes to locked tests, `.werkstatt/` and `werkstatt.json` – including obvious shell detours (`rm`, `sed -i`, redirections …). In `run`, a `Stop` hook also restores changed locked tests and locks new ones, and in the implementation phase it requires a green `verify` (after three rejections it gives in – the orchestrator checks anyway).
+In every session, a `PreToolUse` hook denies writes to locked tests, `.werkstatt/` and `werkstatt.json` – including obvious shell detours (`rm`, `sed -i`, redirections …). In `run`, the hook protects the specs as well, and a `Stop` hook restores changed locked tests and locks new ones, and in the implementation phase it requires a green `verify` (after three rejections it gives in – the orchestrator checks anyway).
 
 Only humans can unlock:
 
@@ -119,7 +122,7 @@ werkstatt unlock Spec001      # unlock tests whose path contains "Spec001"
 ```
 
 - **To fix a test:** unlock, change it, run again – `run` locks it with the new content. If you change a locked test without unlocking, `run` refuses to start.
-- **To have tests derived again:** unlock *and* delete them.
+- **To have tests derived again:** change the spec (`werkstatt revise`), or unlock *and* delete them.
 
 Commit `.werkstatt/locks/` so the locks apply to everyone; `.werkstatt/state/` ignores itself.
 

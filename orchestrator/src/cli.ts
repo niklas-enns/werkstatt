@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { init, type InitOptions } from "./init.js";
-import { interview } from "./interview.js";
+import { interview, revise } from "./interview.js";
 import { Project } from "./project.js";
 import { run, type Decision } from "./run.js";
 import type { SessionOptions } from "./session.js";
@@ -11,12 +11,13 @@ const USAGE = `Usage:
   werkstatt init [description] [options]  set up the project, asking you where needed
   werkstatt spec <idea> [options]         write a spec by interviewing you
   werkstatt run <spec-id> [options]       implement a spec
+  werkstatt revise <spec-id> <problem>    change an implemented spec by interviewing you
   werkstatt status                        show locked acceptance tests
   werkstatt unlock <path-part>...         unlock acceptance tests (humans only)
 
 \`run\` takes an approved spec all the way through on its own: derive acceptance tests
 (unless they exist), implement, verify and review – each in its own agent session.
-Never commits.
+If the spec changed since its tests were derived, they are derived again. Never commits.
 
 Options:
   --project <dir>       project directory (default: current directory)
@@ -49,7 +50,8 @@ async function main() {
   const [command, argument] = positionals;
   if (command === "status") return status(Project.load(values.project));
   if (command === "unlock") return unlock(Project.load(values.project), positionals.slice(1));
-  if (values.help || !["init", "spec", "run"].includes(command) || (command !== "init" && !argument)) {
+  const needs = command === "init" ? 0 : command === "revise" ? 2 : 1;
+  if (values.help || !["init", "spec", "run", "revise"].includes(command) || positionals.length - 1 < needs) {
     console.log(USAGE);
     process.exit(values.help ? 0 : 2);
   }
@@ -62,6 +64,7 @@ async function main() {
   if (command === "init") return setUp(values.project, positionals.slice(1).join(" "), { ...session, ask: values.ask });
   const project = Project.load(values.project);
   if (command === "spec") return spec(project, positionals.slice(1).join(" "), session);
+  if (command === "revise") return revision(project, argument, positionals.slice(2).join(" "), session);
 
   const options = {
     ...session,
@@ -156,6 +159,35 @@ Next steps:
   1. Review the spec and set \`status: approved\` in its front matter.
   2. Commit.
   3. werkstatt run <number>`);
+  process.exit(result.outcome === "success" ? 0 : 1);
+}
+
+async function revision(project: Project, id: string, problem: string, options: SessionOptions) {
+  requireTerminal("revise");
+  const spec = project.spec(id);
+  const dirty = project.dirtyFiles();
+  if (dirty.length) {
+    console.error("Uncommitted changes – commit first (e.g. the current implementation), so the revision " +
+      `stays a change of its own:\n${dirty.join("\n")}`);
+    process.exit(2);
+  }
+  // Tests derived before werkstatt recorded spec versions: the committed spec is what they check.
+  if (project.acceptanceTests(spec).length && !project.derivation(spec)) project.recordDerivation(spec, project.head());
+  const result = await revise(project, spec, problem, options);
+  closeTerminal();
+
+  console.log(`\nCost: $${result.costUsd.toFixed(2)}`);
+  if (result.outcome !== "success") console.log(`The interview ended with ${result.outcome}.`);
+  if (!result.changed) {
+    console.log(`${spec.path} was not changed.`);
+    process.exit(1);
+  }
+  console.log(`\nRevised: ${spec.path} (status: draft)`);
+  console.log(`
+Next steps:
+  1. Review the change: git diff -- ${spec.path}
+  2. Set \`status: approved\` and commit.
+  3. werkstatt run ${spec.id} – it derives the acceptance tests again and adapts the implementation.`);
   process.exit(result.outcome === "success" ? 0 : 1);
 }
 

@@ -118,3 +118,14 @@ test("a failing hook reports instead of trapping the session", async () => {
   const output = await stop(guard(root, { stop: true }));
   assert.match(String(output.systemMessage), /hook Stop failed/);
 });
+
+test("in run sessions, specs are protected too – in the interview they aren't", () => {
+  const edit = { file_path: join(root, "docs/specs/001-poll.md") };
+  const shell = { command: "sed -i 's/draft/approved/' docs/specs/001-poll.md" };
+  assert.equal(denyReason(project, "Edit", edit), null);
+  assert.equal(denyReason(project, "Bash", shell), null);
+  assert.match(String(denyReason(project, "Edit", edit, true)), /only the user changes specs/);
+  assert.notEqual(denyReason(project, "Bash", shell, true), null);
+  assert.equal(denyReason(project, "Bash", { command: "grep -n Rules docs/specs/001-poll.md" }, true), null);
+  assert.equal(denyReason(project, "Edit", { file_path: join(root, "docs/specs-old/x.md") }, true), null);
+});

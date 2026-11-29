@@ -58,6 +58,23 @@ AC IDs and **Given** / **When** / **Then**.
 
    If the user then asks for changes, edit the spec and hand over again.
 
+## Revising an implemented spec
+
+If your task is to revise a spec, the user tried the implementation and found that something
+doesn't fit. Then:
+
+- Read the spec, and the code and tests as far as needed to understand what was built.
+- Interview only about the change and what it touches; don't reopen settled points.
+- Edit that spec file in place – never create a new spec for the change. Set its status
+  to `draft`.
+- Keep the IDs of acceptance criteria whose behaviour doesn't change. Give new criteria
+  the next free ID and delete dropped ones without renumbering, so the diff stays readable.
+- Update every section the change touches – Rules, Interface, Errors, Acceptance
+  criteria, Out of scope – so the spec describes the new behaviour as a whole.
+- Add an entry to the "Decisions" section (create it at the end if missing):
+  `- **<date> – <what changed>.** <why, in one or two sentences>`.
+- When you hand over, say which sections and criteria changed.
+
 ## Checklist
 
 - **Goal**: Which problem does the feature solve, and for whom?
