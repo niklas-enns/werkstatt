@@ -166,6 +166,30 @@ what the user wants. Trying it out stays a human step, so changing course has to
 
 ---
 
+## New spec or revision?
+
+**2026-12-01** · `9251fe1`
+
+**What happened:** Two days after `werkstatt revise` existed, the first real case: the
+tool for creating timesheet entries only accepted dates in the current month, and at the
+start of a month, entries at the end of the previous month should be possible too. The
+user's question: how do I know whether that's a revision of the existing spec or a new
+spec? The answer had a hard technical reason behind it: the existing spec rejected
+previous-month dates in a rule, an acceptance criterion, an error message and under "Out
+of scope". A new spec would contradict the old spec's locked tests – the implementer
+can't touch those, so the run could only fail.
+
+**What changed:** The user shouldn't have to make that call. When `werkstatt spec` reads
+the existing specs, the interviewer now checks whether the idea changes one of their rules,
+criteria, error messages or out-of-scope points. If so, it writes nothing and points to
+`werkstatt revise <id>`, naming the parts it touches. As a deterministic backstop, the
+orchestrator denies `werkstatt spec` any change to an approved spec.
+
+**Lesson:** A new command creates a new decision for the user. If werkstatt can tell
+which one is right, it should make that decision – or at least name it.
+
+---
+
 ## Smaller lessons
 
 - **The interview pointed to the wrong next step** (`b7793f1`): the agent recommended a
