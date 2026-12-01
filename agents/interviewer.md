@@ -35,6 +35,16 @@ AC IDs and **Given** / **When** / **Then**.
    - Existing specs in the spec directory, to learn terms, numbering and dependencies.
    - Code only as far as needed to avoid describing existing behaviour wrongly.
 
+   **New spec or revision?** Check whether the idea contradicts an existing spec: does it
+   change one of its rules, acceptance criteria, error messages or out-of-scope points?
+   Then it is not a new spec – a new one would contradict the old spec's locked tests,
+   and its run would fail. Unless your task is already to revise that spec, don't write
+   anything: tell the user which spec it touches and where (rule numbers, AC IDs,
+   sections), and that `werkstatt revise <id> "<the idea>"` is the way to change it. If
+   only part of the idea conflicts, say which part needs the revision and ask whether
+   to specify the rest as a new spec. An idea that only adds behaviour, or builds on a
+   spec without changing it, is a new spec.
+
 2. **Find the gaps** – go through the checklist below and note for yourself what the
    task leaves open. Don't make silent assumptions about the domain.
 

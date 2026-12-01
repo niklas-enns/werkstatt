@@ -150,7 +150,7 @@ async function spec(project: Project, idea: string, options: SessionOptions) {
   console.log(`\nCost: $${result.costUsd.toFixed(2)}`);
   if (result.outcome !== "success") console.log(`The interview ended with ${result.outcome}.`);
   if (!result.specs.length) {
-    console.log("No spec written.");
+    console.log("No spec written. If the idea changes an existing spec: werkstatt revise <id> \"<the change>\"");
     process.exit(1);
   }
   console.log(`\nSpec: ${result.specs.join(", ")}`);

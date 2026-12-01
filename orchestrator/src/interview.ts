@@ -1,6 +1,6 @@
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { converse, inside, targetPath, type ConversationResult } from "./conversation.js";
 import { PACKAGE_ROOT, type Project, type Spec } from "./project.js";
 import type { SessionOptions } from "./session.js";
@@ -96,6 +96,13 @@ export function decide(project: Project, only?: string): CanUseTool {
       if (!inside(specDir, path) || !path.endsWith(".md")) {
         return { behavior: "deny", message: `Only Markdown files in ${project.config.specs}/ may be written.` };
       }
+      if (!only && isApproved(path)) {
+        return {
+          behavior: "deny",
+          message: `${relative(project.root, path)} is approved. Changing an approved spec is a revision: ` +
+            "tell the user to run `werkstatt revise <id> \"<the change>\"` instead.",
+        };
+      }
       if (/^status:[ \t]*approved\b/m.test(String(input.content ?? input.new_string ?? ""))) {
         return { behavior: "deny", message: "Only the user approves a spec, by editing it themselves. Keep the status at draft." };
       }
@@ -103,6 +110,13 @@ export function decide(project: Project, only?: string): CanUseTool {
     }
     return { behavior: "deny", message: `${tool} is not available in the interview.` };
   };
+}
+
+/** True if the file exists and its front matter says `status: approved`. */
+function isApproved(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(path, "utf8"))?.[1] ?? "";
+  return /^status:[ \t]*approved\b/m.test(frontmatter);
 }
 
 /** Markdown files in the spec directory with their modification time. */

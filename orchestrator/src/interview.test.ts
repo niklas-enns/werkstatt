@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -98,4 +98,18 @@ test("a revised spec goes back to draft, keeping the comment", () => {
   assert.equal(toDraft("---\nid: 002\nstatus: approved   # draft | approved\n---\n\nstatus: approved\n"),
     "---\nid: 002\nstatus: draft   # draft | approved\n---\n\nstatus: approved\n");
   assert.equal(toDraft("---\nstatus: draft\n---\n"), "---\nstatus: draft\n---\n");
+});
+
+test("an approved spec can't be changed by the interview, only by a revision", async () => {
+  const file_path = join(root, "docs/specs/002-vote.md");
+  mkdirSync(join(root, "docs/specs"), { recursive: true });
+  writeFileSync(file_path, "---\nid: 002\nstatus: approved\n---\n\n# 002\n");
+  const denied = await ask("Edit", { file_path, old_string: "# 002", new_string: "# 002 changed" });
+  assert.equal(denied.behavior, "deny");
+  assert.match(String((denied as { message?: string }).message), /werkstatt revise/);
+  writeFileSync(file_path, "---\nid: 002\nstatus: draft\n---\n\n# 002\n");
+  assert.equal((await ask("Edit", { file_path, old_string: "# 002", new_string: "# 002 changed" })).behavior, "allow");
+  writeFileSync(file_path, "---\nid: 002\nstatus: approved\n---\n\n# 002\n");
+  canUseTool = decide(Project.load(root), "docs/specs/002-vote.md");
+  assert.equal((await ask("Edit", { file_path, old_string: "# 002", new_string: "# 002 changed" })).behavior, "allow");
 });

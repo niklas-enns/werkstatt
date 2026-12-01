@@ -85,7 +85,7 @@ All commands work in the current directory; `--project <dir>` points them at ano
 
 **`werkstatt init [description]`** – In an empty directory it first generates a skeleton with the stack's official generator. It never writes outside the project or into `.git/`, and never replaces an existing file. Shell commands are decided by Claude Code's auto mode, which asks you only when it's unsure (`y`, `a` for always, `n` or a reason); with `--ask`, every command that changes something needs your approval. Afterwards werkstatt checks the setup, runs `verify` and offers to commit.
 
-**`werkstatt spec <idea>`** – Answer a question with an option's number or in your own words; when the interviewer hands over, ask for changes or press Enter to finish. A write that sets `status: approved` is denied.
+**`werkstatt spec <idea>`** – Answer a question with an option's number or in your own words; when the interviewer hands over, ask for changes or press Enter to finish. A write that sets `status: approved` is denied, and so is a change to an approved spec: if the idea contradicts an existing spec, the interviewer points you to `werkstatt revise` instead – a new spec would contradict the old one's locked tests.
 
 **`werkstatt run <spec-id> [--attempts 2] [--allow-dirty]`**
 
