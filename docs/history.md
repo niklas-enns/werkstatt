@@ -188,6 +188,24 @@ orchestrator denies `werkstatt spec` any change to an approved spec.
 **Lesson:** A new command creates a new decision for the user. If werkstatt can tell
 which one is right, it should make that decision – or at least name it.
 
+**The bigger picture:** This is a general problem of spec-driven development – what happens
+to a spec after it has been implemented? Birgitta Böckeler distinguishes *spec-first*
+(the spec drives the implementation and is then left behind), *spec-anchored* (the spec is
+kept and changed along with the feature) and *spec-as-source* (only the spec is edited).
+As soon as specs live on, "new spec or change the old one?" needs an answer. Tools answer
+it differently: GitHub Spec Kit writes one spec per feature and checks consistency only
+within a feature, so contradictions between feature specs go unnoticed. OpenSpec keeps the
+current behaviour in one place and makes every change a delta (added, modified, removed
+requirements). BDD's living documentation shows a contradiction as a failing scenario.
+
+werkstatt started out spec-first with one spec per feature; `werkstatt revise` makes it
+spec-anchored. What it adds: because the old spec's acceptance tests stay locked, a
+contradiction between specs becomes a hard failure instead of silent drift. That's what
+forced the question here – annoying, but it's the mechanism that keeps specs and code from
+drifting apart. What's still missing is a single place describing how the system behaves
+as a whole, as OpenSpec has; and spotting the contradiction is up to the interviewer, a
+model.
+
 ---
 
 ## Smaller lessons
