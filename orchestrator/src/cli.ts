@@ -95,6 +95,7 @@ function summarizeRun(project: Project, record: RunRecord) {
   const decided = record.decisions.filter((d) => d.kind !== "later");
   if (decided.length) rows.push(["Decisions", `${decided.length} recorded in ${project.spec(record.spec).path}`]);
   if (record.openQuestions.length) rows.push(["Open", record.openQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")]);
+  if (record.artifacts?.length) rows.push(["Artifact", record.artifacts.join("\n")]);
   if (record.changedFiles.length) {
     rows.push(["Changed", ui.dim(record.changedFiles.map((line) => line.trim()).join("\n"))]);
     if (record.outcome === "done") rows.push(["Next", "review the diff and commit"]);

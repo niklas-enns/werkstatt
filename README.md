@@ -97,6 +97,7 @@ All commands work in the current directory; `--project <dir>` points them at ano
 | Review | `reviewer` delivers `PASSED` / `NEEDS_WORK`, findings and open questions | Orchestrator evaluates the verdict |
 | Rework | Blocking findings become the next round's task | until `--attempts` is reached |
 | Open questions | **keep**, **decide differently** or **later** – recorded under "Decisions" in the spec | you |
+| Package | If `werkstatt.json` has `commands.package`, it builds the deliverable, e.g. a jar | Orchestrator: command succeeds, a file matches `artifact` |
 
 `run` never commits and doesn't ask anything during its sessions: file tools, `verify` and read-only shell and git commands are allowed, everything else is denied. Each run is logged to `.werkstatt/state/runs/` (phases, cost, turns, outcome, and each review as Markdown).
 

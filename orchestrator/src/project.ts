@@ -12,7 +12,9 @@ const OUTPUT_TAIL = 80;
 export interface WerkstattConfig {
   specs: string;
   acceptanceTests: string;
-  commands: { verify: string; run?: string | null };
+  commands: { verify: string; run?: string | null; package?: string | null };
+  /** Where the package command puts the deliverable, relative to the root; `*` matches within a file name. */
+  artifact?: string | null;
 }
 
 export interface Spec {
@@ -90,8 +92,33 @@ export class Project {
   }
 
   async verify(): Promise<{ ok: boolean; output: string }> {
+    return this.shell(this.config.commands.verify, "verify");
+  }
+
+  /**
+   * Builds the deliverable with commands.package and finds the files matching artifact.
+   * Undefined if the project has no package command.
+   */
+  async package(): Promise<{ ok: boolean; output: string; artifacts: string[] } | undefined> {
+    const command = this.config.commands.package;
+    if (!command) return undefined;
+    const { ok, output } = await this.shell(command, "package");
+    const artifacts = ok && this.config.artifact ? this.matching(this.config.artifact) : [];
+    return { ok, output, artifacts };
+  }
+
+  /** Files matching a path relative to the root, with `*` allowed in the file name only. */
+  matching(pattern: string): string[] {
+    const dir = join(this.root, dirname(pattern));
+    if (!existsSync(dir)) return [];
+    const name = new RegExp("^" + basename(pattern).split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
+    return readdirSync(dir).filter((file) => name.test(file) && statSync(join(dir, file)).isFile())
+      .map((file) => relative(this.root, join(dir, file))).sort();
+  }
+
+  private shell(command: string, name: string): Promise<{ ok: boolean; output: string }> {
     return new Promise((resolve) => {
-      const child = spawn(this.config.commands.verify, { cwd: this.root, shell: true, timeout: VERIFY_TIMEOUT_MS });
+      const child = spawn(command, { cwd: this.root, shell: true, timeout: VERIFY_TIMEOUT_MS });
       let output = "";
       const collect = (chunk: Buffer) => {
         output = (output + chunk.toString()).slice(-256 * 1024);
@@ -100,7 +127,7 @@ export class Project {
       child.stderr.on("data", collect);
       const done = (ok: boolean, note?: string) => {
         const lines = output.split("\n");
-        if (note) lines.push(`werkstatt: verify aborted – ${note}`);
+        if (note) lines.push(`werkstatt: ${name} aborted – ${note}`);
         resolve({ ok, output: lines.slice(-OUTPUT_TAIL).join("\n") });
       };
       child.on("error", (error) => done(false, error.message));

@@ -138,6 +138,9 @@ export function checkSetup(root: string): { project?: Project; problems: string[
     if (setting(name, dir) && !existsSync(join(root, dir))) problems.push(`The directory ${dir}/ ("${name}") is missing.`);
   }
   setting("commands.verify", commands?.verify);
+  for (const [name, value] of [["commands.package", commands?.package], ["artifact", project.config.artifact]] as const) {
+    if (typeof value === "string" && /<[^>]*>/.test(value)) problems.push(`werkstatt.json: "${name}" is not set – fill it in or set it to null.`);
+  }
   if (!existsSync(join(root, "AGENTS.md"))) problems.push("AGENTS.md is missing.");
   const claude = join(root, "CLAUDE.md");
   if (!existsSync(claude) || !readFileSync(claude, "utf8").includes("@AGENTS.md")) {

@@ -107,7 +107,10 @@ One round of AskUserQuestion, at most 4 questions, only about real gaps. Typical
 - `AGENTS.md` based on the template. Keep it short: agents read it for every task. What
   doesn't help to do a task right doesn't belong in it.
 - `werkstatt.json` based on the template, with every placeholder filled in. All paths
-  relative to the project root. Write it last: once it exists, werkstatt protects it.
+  relative to the project root. `package` and `artifact` describe what `werkstatt run`
+  delivers, e.g. `mvn -q package -DskipTests` and `target/*.jar` for Maven, or
+  `./gradlew -q bootJar` and `build/libs/*.jar` for Gradle; `null` if the project
+  delivers no build artifact. Write it last: once it exists, werkstatt protects it.
 - Create empty directories with a `.gitkeep`.
 
 ### 6. Hand over

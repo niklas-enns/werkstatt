@@ -4,6 +4,8 @@
   "acceptanceTests": "<path to the acceptance test directory>",
   "commands": {
     "verify": "<verify command: builds and runs all tests>",
-    "run": "<run command or null>"
-  }
+    "run": "<run command or null>",
+    "package": "<command that builds the deliverable without running the tests again, or null>"
+  },
+  "artifact": "<path of the deliverable, * allowed in the file name, e.g. target/*.jar – or null>"
 }

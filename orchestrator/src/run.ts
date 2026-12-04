@@ -99,6 +99,8 @@ export interface RunRecord {
   changedFiles: string[];
   decisions: Decision[];
   openQuestions: string[];
+  /** The deliverables built by commands.package after a passing review. */
+  artifacts: string[];
 }
 
 /**
@@ -110,7 +112,7 @@ export async function run(project: Project, specId: string, options: RunOptions)
   const spec = project.spec(specId);
   ui.title(`werkstatt run ${spec.id}`, spec.title);
   const record: RunRecord = {
-    spec: spec.id, startedAt: new Date().toISOString(), outcome: "aborted", reason: "", phases: [], costUsd: 0, changedFiles: [], decisions: [], openQuestions: [],
+    spec: spec.id, startedAt: new Date().toISOString(), outcome: "aborted", reason: "", phases: [], costUsd: 0, changedFiles: [], decisions: [], openQuestions: [], artifacts: [],
   };
   const finish = (outcome: RunRecord["outcome"], reason: string) => {
     record.outcome = outcome;
@@ -258,6 +260,9 @@ export async function run(project: Project, specId: string, options: RunOptions)
           continue;
         }
       }
+      const packaged = await packageProject(project);
+      if (packaged.problem) return finish("failed", `Spec ${spec.id} implemented and reviewed, but ${packaged.problem}`);
+      record.artifacts = packaged.artifacts;
       return finish("done", `Spec ${spec.id} implemented, verify green, review passed. Review: ${file}`);
     }
     ui.failed(`NEEDS_WORK${counts(review.findings.length - notes, "blocking finding")}${counts(notes, "note")}`, reviewCost);
@@ -268,6 +273,25 @@ export async function run(project: Project, specId: string, options: RunOptions)
       findings.map((f) => `- ${f.location} (${f.reference}): ${f.problem}`).join("\n");
   }
   return finish("failed", `Not done after ${limit} attempts.\n\n${feedback}`);
+}
+
+/** Builds the deliverable, if the project has a package command; a problem means the run failed. */
+async function packageProject(project: Project): Promise<{ artifacts: string[]; problem?: string }> {
+  const { package: command } = project.config.commands;
+  if (!command) return { artifacts: [] };
+  ui.phase("Package", command);
+  const result = await project.package();
+  if (!result?.ok) {
+    ui.failed("package failed");
+    return { artifacts: [], problem: `\`${command}\` failed:\n\n${result?.output ?? ""}` };
+  }
+  const { artifact } = project.config;
+  if (artifact && !result.artifacts.length) {
+    ui.failed(`no ${artifact}`);
+    return { artifacts: [], problem: `\`${command}\` succeeded, but nothing matches ${artifact}.` };
+  }
+  ui.done(result.artifacts.join(", ") || "packaged");
+  return { artifacts: result.artifacts };
 }
 
 /** Records the user's decisions in the spec, so later reviews don't raise them again. */

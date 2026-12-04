@@ -171,3 +171,33 @@ test("a spec counts as changed only after its derivation was recorded and its co
   assert.equal(project.specChanged(spec()), true);
   assert.ok(existsSync(join(root, ".werkstatt/locks/specs.json")));
 });
+
+const withPackage = (pkg: string | null, artifact: string | null) => {
+  writeFileSync(join(root, "werkstatt.json"), JSON.stringify({
+    specs: "docs/specs", acceptanceTests: "tests/acceptance", commands: { verify: "true", package: pkg }, artifact,
+  }));
+  return Project.load(root);
+};
+
+test("package builds the deliverable and finds it by its pattern", async () => {
+  const result = await withPackage("mkdir -p target && touch target/app-1.0.jar target/app-1.0.pom", "target/*.jar").package();
+  assert.deepEqual(result, { ok: true, output: "", artifacts: ["target/app-1.0.jar"] });
+});
+
+test("package reports a failing command and a missing artifact", async () => {
+  const failed = await withPackage("echo nope; exit 1", "target/*.jar").package();
+  assert.equal(failed?.ok, false);
+  assert.match(failed?.output ?? "", /nope/);
+  assert.deepEqual((await withPackage("true", "target/*.jar").package())?.artifacts, []);
+});
+
+test("without a package command there is nothing to package", async () => {
+  assert.equal(await withPackage(null, null).package(), undefined);
+});
+
+test("artifact patterns match whole file names and escape regex characters", () => {
+  mkdirSync(join(root, "build/libs"), { recursive: true });
+  for (const name of ["app.jar", "app.jar.sha1", "appxjar", "app-plain.jar"]) writeFileSync(join(root, "build/libs", name), "");
+  assert.deepEqual(project.matching("build/libs/app.jar"), ["build/libs/app.jar"]);
+  assert.deepEqual(project.matching("build/libs/*.jar"), ["build/libs/app-plain.jar", "build/libs/app.jar"]);
+});
