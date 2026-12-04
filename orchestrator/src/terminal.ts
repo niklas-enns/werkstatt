@@ -1,4 +1,5 @@
 import { createInterface, type Interface } from "node:readline/promises";
+import * as ui from "./ui.js";
 
 let rl: Interface | undefined;
 
@@ -25,14 +26,15 @@ export interface Question {
 export async function askQuestions(questions: Question[]): Promise<Record<string, string>> {
   const answers: Record<string, string> = {};
   for (const q of questions) {
-    console.log(`\n── ${q.header} ──\n${q.question}`);
+    console.log(`\n${ui.cyan("?")} ${ui.bold(q.question)}  ${ui.dim(q.header)}`);
     q.options.forEach((option, i) => {
-      console.log(`  ${i + 1}. ${option.label}${option.description ? ` – ${option.description}` : ""}`);
-      if (option.preview) console.log(option.preview.replace(/^/gm, "       "));
+      console.log(`  ${ui.cyan(String(i + 1))}  ${option.label}`);
+      if (option.description) console.log(ui.dim(option.description.replace(/^/gm, "     ")));
+      if (option.preview) console.log(ui.dim(option.preview.replace(/^/gm, "     │ ")));
     });
     const how = q.multiSelect ? "Numbers separated by commas" : "A number";
     let answer: string | null = null;
-    while (answer === null) answer = parseAnswer(await prompt(`  ${how}, or your own answer > `), q);
+    while (answer === null) answer = parseAnswer(await prompt(`  ${ui.ask(ui.dim(`${how}, or your own answer `))}`), q);
     answers[q.question] = answer;
   }
   return answers;

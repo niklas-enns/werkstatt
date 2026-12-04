@@ -5,6 +5,7 @@ import { converse, inside, targetPath, type ConversationResult, type Rules } fro
 import { PACKAGE_ROOT, Project } from "./project.js";
 import type { SessionOptions } from "./session.js";
 import { askQuestions, prompt, type Question } from "./terminal.js";
+import * as ui from "./ui.js";
 
 export interface InitResult extends ConversationResult {
   /** What's wrong with the setup after the session; empty if it is complete. */
@@ -107,8 +108,8 @@ export function decide(rules: Rules, approve: (command: string) => Promise<Appro
 }
 
 async function approveInTerminal(command: string): Promise<Approval> {
-  console.log(`\nThe agent wants to run:\n  ${command.replace(/\n/g, "\n  ")}`);
-  const answer = await prompt("  [y] yes   [a] always for this command   [n] no – or type why not > ");
+  console.log(`\n${ui.yellow("?")} ${ui.bold("The agent wants to run:")}\n${ui.cyan(command.replace(/^/gm, "    "))}`);
+  const answer = await prompt(`  ${ui.ask(ui.dim("[y] yes  [a] always for this command  [n] no – or type why not "))}`);
   const choice = answer.toLowerCase();
   if (choice === "y" || choice === "yes") return { allow: true };
   if (choice === "a") return { allow: true, always: true };

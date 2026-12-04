@@ -3,9 +3,10 @@ import { parseArgs } from "node:util";
 import { init, type InitOptions } from "./init.js";
 import { interview, revise } from "./interview.js";
 import { Project } from "./project.js";
-import { run, type Decision } from "./run.js";
+import { run, type Decision, type RunRecord } from "./run.js";
 import type { SessionOptions } from "./session.js";
 import { closeTerminal, prompt } from "./terminal.js";
+import * as ui from "./ui.js";
 
 const USAGE = `Usage:
   werkstatt init [description] [options]  set up the project, asking you where needed
@@ -74,101 +75,114 @@ async function main() {
   };
   const record = await run(project, argument, options);
 
-  console.log(`\n=== Spec ${record.spec}: ${record.outcome.toUpperCase()} ===`);
-  console.log(record.reason);
-  console.log(`\nCost: $${record.costUsd.toFixed(2)}`);
-  for (const phase of record.phases) {
-    const cost = phase.session ? ` ($${phase.session.costUsd.toFixed(2)}, ${phase.session.turns} turns)` : "";
-    console.log(`  ${phase.name}: ${phase.verdict}${cost}`);
-  }
-  const decided = record.decisions.filter((d) => d.kind !== "later");
-  if (decided.length) console.log(`\n${decided.length} decision(s) recorded in ${project.spec(record.spec).path}.`);
-  if (record.openQuestions.length) {
-    console.log("\nOpen questions for you:");
-    record.openQuestions.forEach((q, i) => console.log(`  ${i + 1}. ${q}`));
-  }
-  if (record.changedFiles.length) {
-    console.log(`\nChanged files:\n${record.changedFiles.join("\n")}`);
-    if (record.outcome === "done") console.log("\nNext step: review the diff and commit.");
-  }
+  summarizeRun(project, record);
   process.exit(record.outcome === "done" ? 0 : 1);
+}
+
+/** The end of a run: outcome, cost and time, then what the user needs next. */
+function summarizeRun(project: Project, record: RunRecord) {
+  const ms = Date.parse(record.finishedAt ?? record.startedAt) - Date.parse(record.startedAt);
+  const detail = `${ui.cost(record.costUsd)} · ${ui.duration(ms)}`;
+  const name = `Spec ${record.spec}`;
+  console.log();
+  if (record.outcome === "done") ui.done(`${name} done`, detail, false);
+  else ui.failed(`${name} ${record.outcome}`, detail, false);
+
+  const rows: [string, string][] = [];
+  const review = [...record.phases].reverse().find((p) => p.name.startsWith("review-"))?.note;
+  if (record.outcome !== "done") ui.block(record.reason);
+  else if (review) rows.push(["Review", review]);
+  const decided = record.decisions.filter((d) => d.kind !== "later");
+  if (decided.length) rows.push(["Decisions", `${decided.length} recorded in ${project.spec(record.spec).path}`]);
+  if (record.openQuestions.length) rows.push(["Open", record.openQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")]);
+  if (record.changedFiles.length) {
+    rows.push(["Changed", ui.dim(record.changedFiles.map((line) => line.trim()).join("\n"))]);
+    if (record.outcome === "done") rows.push(["Next", "review the diff and commit"]);
+  }
+  if (rows.length) {
+    if (record.outcome !== "done") console.log();
+    ui.facts(rows);
+  }
 }
 
 async function setUp(root: string, description: string, options: InitOptions) {
   requireTerminal("init");
+  ui.title("werkstatt init", description);
   const result = await init(root, description, options);
   closeTerminal();
 
-  console.log(`\nCost: $${result.costUsd.toFixed(2)}`);
-  if (result.outcome !== "success") console.log(`The session ended with ${result.outcome}.`);
+  console.log();
   if (result.problems.length) {
-    console.log(`\nThe setup is not complete:\n${result.problems.map((p) => `  - ${p}`).join("\n")}`);
-    console.log("\nRun werkstatt init again, or fix it by hand.");
+    ui.failed("Setup not complete", ui.cost(result.costUsd), false);
+    ui.block(result.problems.map((p) => `- ${p}`).join("\n"));
+    ui.facts([["Next", "run werkstatt init again, or fix it by hand"]]);
     process.exit(1);
   }
-  if (result.verify) {
-    console.log(`\nverify is ${result.verify.ok ? "green" : "RED"}.`);
-    if (!result.verify.ok) console.log(result.verify.output.split("\n").slice(-20).join("\n"));
-  }
+  const ok = result.outcome === "success" && result.verify?.ok;
+  if (ok) ui.done("Project set up", ui.cost(result.costUsd), false);
+  else ui.failed(result.outcome === "success" ? "Project set up, but verify is red" : `Session ended with ${result.outcome}`,
+    ui.cost(result.costUsd), false);
+  if (result.verify && !result.verify.ok) ui.block(ui.dim(result.verify.output.split("\n").slice(-20).join("\n")));
   const committed = await offerCommit(Project.load(root));
   closeTerminal();
-  console.log(committed ? `
-Next step: werkstatt spec "<your first feature>"` : `
-Next steps:
-  1. Review the changes and commit.
-  2. werkstatt spec "<your first feature>"`);
-  process.exit(result.outcome === "success" && result.verify?.ok ? 0 : 1);
+  ui.facts([["Next", committed ? 'werkstatt spec "<your first feature>"'
+    : 'review the changes and commit, then werkstatt spec "<your first feature>"']]);
+  process.exit(ok ? 0 : 1);
 }
 
 /** Shows what the setup changed and commits it if the user wants to; true if nothing is left to commit. */
 async function offerCommit(project: Project): Promise<boolean> {
   if (!project.isRepository()) {
-    console.log("\nThe project is not the top of its own git repository – not offering to commit.");
+    ui.note("The project is not the top of its own git repository – not offering to commit.");
     return false;
   }
   const files = project.dirtyFiles().map((line) => line.slice(3));
   if (!files.length) return true;
-  console.log(`\nUncommitted changes (${files.length}):`);
-  for (const file of files.slice(0, 30)) console.log(`  ${file}`);
-  if (files.length > 30) console.log(`  … and ${files.length - 30} more`);
-  const answer = (await prompt("Commit them now? [y/N] > ")).toLowerCase();
+  console.log(`\n${ui.cyan("?")} ${ui.bold(`Commit the ${files.length} changed file(s)?`)}`);
+  for (const file of files.slice(0, 30)) console.log(ui.dim(`    ${file}`));
+  if (files.length > 30) console.log(ui.dim(`    … and ${files.length - 30} more`));
+  const answer = (await prompt(`  ${ui.ask(ui.dim("[y/N] "))}`)).toLowerCase();
   if (answer !== "y" && answer !== "yes") return false;
   try {
-    console.log(`Committed: ${project.commitAll("Set up project with werkstatt")}`);
+    ui.done(`Committed ${project.commitAll("Set up project with werkstatt")}`);
     return true;
   } catch (error) {
-    console.log(`Commit failed – commit by hand:\n${error instanceof Error ? error.message : error}`);
+    ui.failed("Commit failed – commit by hand");
+    ui.block(ui.dim(String(error instanceof Error ? error.message : error)));
     return false;
   }
 }
 
 async function spec(project: Project, idea: string, options: SessionOptions) {
   requireTerminal("spec");
+  ui.title("werkstatt spec", idea);
   const result = await interview(project, idea, options);
   closeTerminal();
 
-  console.log(`\nCost: $${result.costUsd.toFixed(2)}`);
-  if (result.outcome !== "success") console.log(`The interview ended with ${result.outcome}.`);
+  console.log();
   if (!result.specs.length) {
-    console.log("No spec written. If the idea changes an existing spec: werkstatt revise <id> \"<the change>\"");
+    ui.skipped("No spec written", ui.cost(result.costUsd), false);
+    ui.facts([["Hint", 'if the idea changes an existing spec: werkstatt revise <id> "<the change>"']]);
     process.exit(1);
   }
-  console.log(`\nSpec: ${result.specs.join(", ")}`);
-  console.log(`
-Next steps:
-  1. Review the spec and set \`status: approved\` in its front matter.
-  2. Commit.
-  3. werkstatt run <number>`);
+  const outcome = result.outcome === "success" ? "" : ` – the interview ended with ${result.outcome}`;
+  ui.done(`Spec written${outcome}`, ui.cost(result.costUsd), false);
+  ui.facts([
+    ["Spec", result.specs.join("\n")],
+    ["Next", "review it, set status: approved, commit\nthen werkstatt run <number>"],
+  ]);
   process.exit(result.outcome === "success" ? 0 : 1);
 }
 
 async function revision(project: Project, id: string, problem: string, options: SessionOptions) {
   requireTerminal("revise");
   const spec = project.spec(id);
+  ui.title(`werkstatt revise ${spec.id}`, spec.title);
   const dirty = project.dirtyFiles();
   if (dirty.length) {
-    console.error("Uncommitted changes – commit first (e.g. the current implementation), so the revision " +
-      `stays a change of its own:\n${dirty.join("\n")}`);
+    console.log();
+    ui.failed("Uncommitted changes – commit first (e.g. the current implementation), so the revision stays a change of its own", "", false);
+    ui.block(ui.dim(dirty.join("\n")));
     process.exit(2);
   }
   // Tests derived before werkstatt recorded spec versions: the committed spec is what they check.
@@ -176,26 +190,29 @@ async function revision(project: Project, id: string, problem: string, options: 
   const result = await revise(project, spec, problem, options);
   closeTerminal();
 
-  console.log(`\nCost: $${result.costUsd.toFixed(2)}`);
-  if (result.outcome !== "success") console.log(`The interview ended with ${result.outcome}.`);
+  console.log();
   if (!result.changed) {
-    console.log(`${spec.path} was not changed.`);
+    ui.skipped(`${spec.path} was not changed`, ui.cost(result.costUsd), false);
     process.exit(1);
   }
-  console.log(`\nRevised: ${spec.path} (status: draft)`);
-  console.log(`
-Next steps:
-  1. Review the change: git diff -- ${spec.path}
-  2. Set \`status: approved\` and commit.
-  3. werkstatt run ${spec.id} – it derives the acceptance tests again and adapts the implementation.`);
+  const outcome = result.outcome === "success" ? "" : ` – the interview ended with ${result.outcome}`;
+  ui.done(`Spec revised, back to draft${outcome}`, ui.cost(result.costUsd), false);
+  ui.facts([
+    ["Spec", spec.path],
+    ["Next", `review the change: git diff -- ${spec.path}\nset status: approved, commit\nwerkstatt run ${spec.id} – derives the tests again and adapts the code`],
+  ]);
   process.exit(result.outcome === "success" ? 0 : 1);
 }
 
 function status(project: Project) {
   const { locked, tampered } = project.locks();
-  console.log(`Project: ${project.root}`);
-  console.log(locked.length ? "Locked acceptance tests:" : "No locked acceptance tests.");
-  for (const path of locked) console.log(`  ${path}${tampered.includes(path) ? "  (CHANGED)" : ""}`);
+  ui.title("werkstatt status", project.root);
+  console.log();
+  if (!locked.length) ui.skipped("No locked acceptance tests", "", false);
+  for (const path of locked) {
+    if (tampered.includes(path)) ui.failed(`${path}  ${ui.red("changed since locked")}`, "", false);
+    else console.log(`${ui.dim("🔒")} ${path}`);
+  }
 }
 
 function unlock(project: Project, parts: string[]) {
@@ -204,8 +221,8 @@ function unlock(project: Project, parts: string[]) {
     process.exit(2);
   }
   const unlocked = project.unlock(...parts);
-  for (const path of unlocked) console.log(`unlocked: ${path}`);
-  if (!unlocked.length) console.log("Nothing found.");
+  for (const path of unlocked) ui.done(`unlocked ${path}`, "", false);
+  if (!unlocked.length) ui.skipped("Nothing found", "", false);
 }
 
 function requireTerminal(command: string) {
@@ -225,19 +242,20 @@ function positive(option: string, value: string, integer: boolean): number {
 }
 
 async function askUser(questions: string[]): Promise<Decision[]> {
-  console.log(`\nThe review passed but leaves ${questions.length} question(s) open that the spec doesn't settle.`);
+  console.log();
+  ui.note(`The review passed but leaves ${questions.length} question(s) open that the spec doesn't settle.`);
   const decisions: Decision[] = [];
   for (const [i, question] of questions.entries()) {
-    console.log(`\nQuestion ${i + 1}/${questions.length}: ${question}`);
+    console.log(`\n${ui.cyan("?")} ${ui.bold(question)}  ${ui.dim(`${i + 1}/${questions.length}`)}`);
     let choice = "";
     while (!["k", "c", "l"].includes(choice)) {
-      choice = (await prompt("  [k] keep as implemented   [c] decide differently   [l] later > ")).toLowerCase();
+      choice = (await prompt(`  ${ui.ask(ui.dim("[k] keep as implemented  [c] decide differently  [l] later "))}`)).toLowerCase();
     }
     if (choice === "k") decisions.push({ question, kind: "confirmed" });
     if (choice === "l") decisions.push({ question, kind: "later" });
     if (choice === "c") {
       let text = "";
-      while (!text) text = await prompt("  Your decision: ");
+      while (!text) text = await prompt(`  ${ui.ask(ui.dim("Your decision "))}`);
       decisions.push({ question, kind: "changed", text });
     }
   }
@@ -246,6 +264,6 @@ async function askUser(questions: string[]): Promise<Decision[]> {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
+  ui.failed(String(error instanceof Error ? error.message : error), "", false);
   process.exit(1);
 });

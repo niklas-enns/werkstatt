@@ -2,6 +2,7 @@ import { query, type Options, type SDKMessage } from "@anthropic-ai/claude-agent
 import { loadAgents } from "./agents.js";
 import { guard } from "./guard.js";
 import type { Project } from "./project.js";
+import * as ui from "./ui.js";
 
 export interface SessionOptions {
   model?: string;
@@ -55,14 +56,13 @@ export function reviewer(outputSchema: Record<string, unknown>): Role {
   return { agent: "reviewer", tools: READ_ONLY, outputSchema };
 }
 
+/** Runs one phase's agent session; its steps are shown under the phase the caller started. */
 export async function runSession(
   project: Project,
-  label: string,
   prompt: string,
   role: Role,
   options: SessionOptions,
 ): Promise<SessionResult> {
-  log(label, "Start");
   const started = Date.now();
   let result: SessionResult = {
     sessionId: null, outcome: "no_result", costUsd: 0, turns: 0, durationMs: 0, finalText: "",
@@ -72,7 +72,7 @@ export async function runSession(
     cwd: project.root,
     agent: role.agent,
     agents: loadAgents(),
-    hooks: guard(project.root, { stop: true, verifyGate: role.verifyGate }, (text) => log(label, `[guard] ${text}`)),
+    hooks: guard(project.root, { stop: true, verifyGate: role.verifyGate }, ui.warn),
     settingSources: ["project", "local"],
     // Nobody is there to answer a permission prompt: anything not listed is denied.
     permissionMode: "dontAsk",
@@ -84,7 +84,7 @@ export async function runSession(
   if (role.outputSchema) sdkOptions.outputFormat = { type: "json_schema", schema: role.outputSchema };
 
   for await (const message of query({ prompt, options: sdkOptions })) {
-    report(label, message);
+    report(message, project.root);
     if (message.type === "result") {
       result = {
         sessionId: message.session_id,
@@ -97,27 +97,23 @@ export async function runSession(
       };
     }
   }
-  log(label, `End: ${result.outcome}, ${result.turns} turns, $${result.costUsd.toFixed(2)}`);
   return result;
 }
 
-function report(label: string, message: SDKMessage) {
+function report(message: SDKMessage, root: string) {
   if (message.type === "assistant" && message.parent_tool_use_id === null) {
     for (const block of message.message.content) {
-      if (block.type === "text" && block.text.trim()) log(label, block.text.trim().split("\n")[0]);
-      if (block.type === "tool_use") log(label, `→ ${block.name} ${summarize(block.input)}`);
+      if (block.type === "text" && block.text.trim()) ui.step(block.text);
+      if (block.type === "tool_use" && block.name !== "StructuredOutput") ui.tool(block.name, summarize(block.input, root));
     }
   }
 }
 
-export function summarize(input: unknown): string {
+/** The gist of a tool call: its command or path – relative to root if it lies inside. */
+export function summarize(input: unknown, root?: string): string {
   if (typeof input !== "object" || input === null) return "";
   const record = input as Record<string, unknown>;
-  const value = record.command ?? record.file_path ?? record.pattern ?? "";
-  return String(value).split("\n")[0].slice(0, 100);
-}
-
-export function log(label: string, text: string) {
-  const time = new Date().toLocaleTimeString("de-DE");
-  console.log(`${time} [${label}] ${text}`);
+  let value = String(record.command ?? record.file_path ?? record.pattern ?? "").split("\n")[0];
+  if (root && value.startsWith(`${root.replace(/\/+$/, "")}/`)) value = value.slice(root.replace(/\/+$/, "").length + 1);
+  return value.slice(0, 100);
 }

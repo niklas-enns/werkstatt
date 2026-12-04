@@ -4,6 +4,7 @@ import { loadAgents } from "./agents.js";
 import { guard } from "./guard.js";
 import { READ_ONLY, summarize, type SessionOptions } from "./session.js";
 import { prompt } from "./terminal.js";
+import * as ui from "./ui.js";
 
 export interface ConversationResult {
   outcome: string;
@@ -40,7 +41,7 @@ export async function converse(
   permissions: Permissions,
   options: SessionOptions,
 ): Promise<ConversationResult> {
-  const report = (text: string) => console.log(`  ! ${text}`);
+  const report = ui.warn;
   const hooks = guard(root, { stop: false }, report);
   if (permissions.rules) hooks.PreToolUse = [...(hooks.PreToolUse ?? []), { hooks: [enforce(permissions.rules, report)] }];
   const result: ConversationResult = { outcome: "no_result", costUsd: 0 };
@@ -66,9 +67,7 @@ export async function converse(
       if (m.type === "assistant" && m.parent_tool_use_id === null) {
         for (const block of m.message.content) {
           if (block.type === "text" && block.text.trim()) console.log(`\n${block.text.trim()}`);
-          if (block.type === "tool_use" && block.name !== "AskUserQuestion") {
-            console.log(`  · ${block.name} ${summarize(block.input)}`);
-          }
+          if (block.type === "tool_use" && block.name !== "AskUserQuestion") ui.tool(block.name, summarize(block.input, root));
         }
       }
       if (m.type === "result") {
@@ -78,7 +77,7 @@ export async function converse(
       }
     }
     if (result.outcome !== "success") break;
-    message = await prompt("\nYour reply (empty to finish) > ");
+    message = await prompt(`\n${ui.ask(ui.dim("Your reply – empty to finish "))}`);
   }
   return result;
 }

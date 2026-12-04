@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Project, Spec } from "./project.js";
-import { implementer, log, reviewer, runSession, testWriter, type SessionOptions, type SessionResult } from "./session.js";
+import { implementer, reviewer, runSession, testWriter, type SessionOptions, type SessionResult } from "./session.js";
+import * as ui from "./ui.js";
 
 export interface RunOptions extends SessionOptions {
   maxAttempts: number;
@@ -107,6 +108,7 @@ export interface RunRecord {
  */
 export async function run(project: Project, specId: string, options: RunOptions): Promise<RunRecord> {
   const spec = project.spec(specId);
+  ui.title(`werkstatt run ${spec.id}`, spec.title);
   const record: RunRecord = {
     spec: spec.id, startedAt: new Date().toISOString(), outcome: "aborted", reason: "", phases: [], costUsd: 0, changedFiles: [], decisions: [], openQuestions: [],
   };
@@ -138,7 +140,6 @@ export async function run(project: Project, specId: string, options: RunOptions)
       "To undo it: git checkout -- <path>.");
   }
   const base = project.head();
-  log("run", `Spec ${spec.id} – ${spec.title}`);
 
   // A spec the user changed and approved again since its tests were derived gets new tests:
   // the old ones check the previous version. The approval is the user's go-ahead to drop them.
@@ -148,7 +149,7 @@ export async function run(project: Project, specId: string, options: RunOptions)
     revision = specDiff(project, spec);
     const old = project.acceptanceTests(spec);
     project.discard(old);
-    log("run", `Spec ${spec.id} changed since its tests were derived – deriving them again` +
+    ui.note(`The spec changed since its tests were derived – deriving them again` +
       (old.length ? ` (discarded ${old.length} file(s)).` : "."));
   }
 
@@ -157,11 +158,14 @@ export async function run(project: Project, specId: string, options: RunOptions)
     // Tests not written by the test-writer (or never locked) must be locked before anyone implements.
     const locked = project.lock();
     if (!project.derivation(spec)) project.recordDerivation(spec, base);
+    ui.phase("Acceptance tests");
+    ui.skipped(`${project.acceptanceTests(spec).length} test file(s) exist` + (locked.length ? `, ${locked.length} now locked` : ""));
     record.phases.push({
       name: "tests", verdict: "skipped", note: "Acceptance tests exist" + (locked.length ? `, now locked: ${locked.join(", ")}` : "."),
     });
   } else {
-    const session = await runSession(project, "tests", testsPrompt(project, spec, revision), testWriter(project, TESTS_SCHEMA), options);
+    ui.phase("Acceptance tests", "test-writer");
+    const session = await runSession(project, testsPrompt(project, spec, revision), testWriter(project, TESTS_SCHEMA), options);
     const result = session.structured as TestsResult | undefined;
     const tests = project.acceptanceTests(spec);
     const phase: Phase = { name: "tests", session, verdict: "ok", note: "" };
@@ -171,23 +175,25 @@ export async function run(project: Project, specId: string, options: RunOptions)
       project.discard(tests);
       phase.verdict = "failed";
       phase.note = (result?.reason ?? session.finalText) + (tests.length ? `\n\nDiscarded test files: ${tests.join(", ")}` : "");
+      ui.failed("No acceptance tests", ui.cost(session.costUsd, session.turns));
       return finish("aborted", `No acceptance tests for spec ${spec.id}:\n\n${phase.note}`);
     }
-    log("tests", result.tests.map((t) => `${t.criterion} → ${t.test}`).join(" | "));
     const { locked } = project.locks();
     const unlocked = tests.filter((t) => !locked.includes(t));
     phase.note = `${tests.length} test file(s)` + (unlocked.length ? `, NOT locked: ${unlocked.join(", ")}` : ", locked.");
     if (unlocked.length) {
+      ui.failed(phase.note, ui.cost(session.costUsd, session.turns));
       phase.verdict = "failed";
       return finish("failed", `Acceptance tests were not locked – did the test-writer session end without its Stop hook?\n${unlocked.join("\n")}`);
     }
     project.recordDerivation(spec, base);
+    ui.done(`${result.tests.length} criteria in ${tests.length} test file(s), locked`, ui.cost(session.costUsd, session.turns));
   }
 
   // Our own copy: the lock manifest lives in the project, where an agent could delete it.
   const tests = project.snapshot(project.acceptanceTests(spec));
   const before = await project.verify();
-  if (before.ok) log("run", "verify is already green – the tests may check too little, or the spec is already implemented.");
+  if (before.ok) ui.warn("verify is already green – the tests may check too little, or the spec is already implemented.");
 
   // Phase 2+3: implement, check, review – retried with the findings as feedback.
   // The user's answers to open review questions may add one more round.
@@ -195,7 +201,8 @@ export async function run(project: Project, specId: string, options: RunOptions)
   let limit = options.maxAttempts;
   for (let attempt = 1; attempt <= limit; attempt++) {
     const of = `${attempt}/${limit}`;
-    const session = await runSession(project, `impl ${of}`, implementPrompt(project, spec, feedback, revision), implementer(project), options);
+    ui.phase(`Implementation ${of}`, "implementer");
+    const session = await runSession(project, implementPrompt(project, spec, feedback, revision), implementer(project), options);
     const phase: Phase = { name: `implement-${attempt}`, session, verdict: "failed", note: "" };
     record.phases.push(phase);
 
@@ -208,7 +215,7 @@ export async function run(project: Project, specId: string, options: RunOptions)
     ].filter(Boolean) as string[];
     if (problems.length) {
       phase.note = problems.join("\n\n");
-      log("run", `Attempt ${attempt}: ${problems.map((p) => p.split("\n")[0]).join(" | ")}`);
+      ui.failed(problems.map((p) => p.split("\n")[0]).join(" · "), ui.cost(session.costUsd, session.turns));
       if (session.outcome !== "success") {
         return finish("failed", `Session ended with ${session.outcome}.\n\n${phase.note}`);
       }
@@ -217,18 +224,25 @@ export async function run(project: Project, specId: string, options: RunOptions)
     }
     phase.verdict = "ok";
     phase.note = "verify green, acceptance tests unchanged.";
+    ui.done("verify green, tests unchanged", ui.cost(session.costUsd, session.turns));
 
-    const reviewSession = await runSession(project, `review ${of}`, reviewPrompt(project, spec, base), reviewer(REVIEW_SCHEMA), options);
+    ui.phase(`Review ${of}`, "reviewer");
+    const reviewSession = await runSession(project, reviewPrompt(project, spec, base), reviewer(REVIEW_SCHEMA), options);
     const review = reviewSession.structured as Review | undefined;
     const report = review ? formatReview(spec, attempt, review) : reviewSession.finalText;
     const file = saveReview(project, record, attempt, report);
     record.phases.push({
       name: `review-${attempt}`, session: reviewSession, verdict: review?.verdict === "PASSED" ? "ok" : "failed", note: file,
     });
+    const reviewCost = ui.cost(reviewSession.costUsd, reviewSession.turns);
     if (!review) {
+      ui.failed("No verdict", reviewCost);
       return finish("failed", `The reviewer delivered no verdict (session: ${reviewSession.outcome}). Text: ${file}`);
     }
+    const counts = (n: number, what: string) => (n ? ` · ${n} ${what}${n === 1 ? "" : "s"}` : "");
+    const notes = review.findings.filter((f) => !f.blocking).length;
     if (review.verdict === "PASSED") {
+      ui.done(`PASSED${counts(notes, "note")}${counts(review.questions.length, "open question")}`, reviewCost);
       record.openQuestions = review.questions;
       if (review.questions.length && options.decide && !record.decisions.length) {
         const decisions = await options.decide(review.questions);
@@ -240,13 +254,13 @@ export async function run(project: Project, specId: string, options: RunOptions)
           limit = attempt + 1;
           feedback = "The user has decided open questions (see the \"Decisions\" section of the spec). " +
             "Adapt the implementation accordingly:\n\n" + changes.map((d) => `- ${d.question}\n  Decision: ${d.text}`).join("\n");
-          log("run", `${changes.length} decision(s) require another round.`);
+          ui.note(`${changes.length} decision(s) require another round.`);
           continue;
         }
       }
       return finish("done", `Spec ${spec.id} implemented, verify green, review passed. Review: ${file}`);
     }
-    log("run", `Attempt ${attempt}: the review requires rework.`);
+    ui.failed(`NEEDS_WORK${counts(review.findings.length - notes, "blocking finding")}${counts(notes, "note")}`, reviewCost);
     // A NEEDS_WORK without blocking findings still needs something to act on.
     const blocking = review.findings.filter((f) => f.blocking);
     const findings = blocking.length ? blocking : review.findings;
